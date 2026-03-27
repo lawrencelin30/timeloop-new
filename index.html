@@ -1,0 +1,1470 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TimeLoop V3 — 行為副駕</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=Lora:ital,wght@0,400;0,500;1,400&family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500&display=swap" rel="stylesheet">
+<!-- MediaPipe FaceMesh (iris landmarks) — camera_utils replaced with direct getUserMedia loop -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/face_mesh.js" crossorigin="anonymous"></script>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  /* ── Healing warm palette ── */
+  --bg:#faf8f4;          /* warm parchment */
+  --sf:#ffffff;          /* card white */
+  --sf2:#f4f1ec;         /* soft warm gray */
+  --sf3:#ede9e2;
+  --bd:#e4ddd4;          /* warm border */
+  --bd-hi:rgba(180,130,100,.35);
+  --am:#b87c5e;          /* warm terracotta */
+  --am-lo:rgba(184,124,94,.08);
+  --am-md:rgba(184,124,94,.16);
+  --tx:#3c3430;          /* warm dark text */
+  --mu:#a09288;          /* warm muted */
+  --mu2:#7a6f68;
+  --ng:#7a9e87;          /* sage green */
+  --ng-lo:rgba(122,158,135,.1);
+  --rd:#b87878;          /* soft rose — not harsh */
+  --rd-lo:rgba(184,120,120,.08);
+  --bl:#7a95b0;          /* dusty blue */
+  --bl-lo:rgba(122,149,176,.1);
+  --ir:#4db88a;          /* muted mint (replaces neon green) */
+  --r:16px;              /* rounder corners */
+  --shadow:0 2px 16px rgba(60,52,48,.07);
+  --shadow-md:0 4px 28px rgba(60,52,48,.1)
+}
+
+html,body{height:100%;font-family:'DM Sans','Lora',sans-serif;background:var(--bg);color:var(--tx);overflow-x:hidden;-webkit-font-smoothing:antialiased}
+
+/* Soft paper grain — barely visible */
+body::after{content:'';position:fixed;inset:0;pointer-events:none;z-index:9998;
+  background:url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.7' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.025'/%3E%3C/svg%3E");
+  background-size:200px;opacity:.5}
+
+/* Gentle warm glows */
+.ga,.gb,.gc{position:fixed;border-radius:50%;filter:blur(120px);pointer-events:none;z-index:0}
+.ga{width:600px;height:600px;top:-150px;right:-120px;background:radial-gradient(circle,rgba(220,180,150,.22),transparent 70%)}
+.gb{width:500px;height:500px;bottom:-150px;left:-100px;background:radial-gradient(circle,rgba(160,190,175,.18),transparent 70%)}
+.gc{width:400px;height:400px;top:40%;left:50%;transform:translate(-50%,-50%);background:radial-gradient(circle,rgba(122,158,135,.12),transparent 70%);opacity:0;transition:opacity 1.5s}
+
+/* Screens — slower, gentler fade */
+.screen{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;
+  justify-content:flex-start;padding:76px 20px 36px;overflow-y:auto;
+  opacity:0;pointer-events:none;
+  transition:opacity .55s cubic-bezier(.4,0,.2,1),transform .55s cubic-bezier(.4,0,.2,1);
+  transform:translateY(10px)}
+.screen.active{opacity:1;pointer-events:all;transform:translateY(0)}
+.screen.exit{opacity:0;transform:translateY(-10px);pointer-events:none}
+.inner{position:relative;z-index:1;width:100%;max-width:600px}
+
+/* Typography */
+h1{font-family:'DM Serif Display',serif;font-size:clamp(1.75rem,5vw,2.7rem);line-height:1.2;font-weight:400;letter-spacing:-.01em}
+h2{font-family:'DM Serif Display',serif;font-size:clamp(1.2rem,4vw,1.8rem);line-height:1.25;font-weight:400}
+p{line-height:1.8;color:var(--mu2);font-size:.92rem}
+.label{font-size:.64rem;letter-spacing:.14em;text-transform:uppercase;color:var(--mu);margin-bottom:8px}
+.serif{font-family:'DM Serif Display',serif}
+.am{color:var(--am)} .ng{color:var(--ng)} .rd{color:var(--rd)} .bl{color:var(--bl)}
+
+/* Logo */
+.logo{display:flex;align-items:center;gap:10px;margin-bottom:28px}
+.logom{width:30px;height:30px;border-radius:10px;background:var(--am-lo);border:1px solid var(--bd-hi);
+  display:flex;align-items:center;justify-content:center;font-family:'DM Serif Display',serif;font-size:.9rem;color:var(--am);box-shadow:var(--shadow)}
+.logot{font-size:.7rem;letter-spacing:.14em;color:var(--mu);text-transform:uppercase}
+
+/* Cards — floating, soft shadow, no hard border */
+.card{background:var(--sf);border:1px solid var(--bd);border-radius:var(--r);padding:20px;margin-bottom:14px;box-shadow:var(--shadow)}
+.card-am{border-color:rgba(184,124,94,.28);background:var(--am-lo)}
+.card-ng{border-color:rgba(122,158,135,.28);background:var(--ng-lo)}
+.card-rd{border-color:rgba(184,120,120,.28);background:var(--rd-lo)}
+.card-bl{border-color:rgba(122,149,176,.28);background:var(--bl-lo)}
+
+/* Form */
+input[type=text],input[type=password],input[type=date],textarea,select{
+  width:100%;background:var(--sf);border:1px solid var(--bd);border-radius:10px;color:var(--tx);
+  font-family:inherit;font-size:.88rem;padding:11px 14px;
+  transition:border-color .3s,box-shadow .3s;outline:none;resize:none;-webkit-appearance:none;
+  box-shadow:var(--shadow)}
+input:focus,textarea:focus,select:focus{border-color:var(--am);box-shadow:0 0 0 3px var(--am-lo)}
+select option{background:#fff;color:var(--tx)}
+.field{margin-bottom:16px}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+
+/* Pills — soft, rounded */
+.pill-row{display:flex;flex-wrap:wrap;gap:7px}
+.pill{padding:7px 15px;background:var(--sf);border:1.5px solid var(--bd);border-radius:99px;
+  font-size:.8rem;color:var(--mu2);cursor:pointer;
+  transition:all .25s cubic-bezier(.4,0,.2,1);font-family:inherit;box-shadow:var(--shadow)}
+.pill:hover{border-color:var(--am);color:var(--am);background:var(--am-lo);transform:translateY(-1px)}
+.pill.sel{background:var(--am-lo);border-color:var(--am);color:var(--am);box-shadow:0 2px 12px var(--am-lo)}
+
+/* Energy buttons */
+.e-row{display:flex;gap:6px}
+.e-btn{flex:1;padding:10px 2px;background:var(--sf);border:1.5px solid var(--bd);border-radius:12px;
+  color:var(--mu);font-family:inherit;font-size:.8rem;cursor:pointer;
+  transition:all .25s cubic-bezier(.4,0,.2,1);text-align:center;box-shadow:var(--shadow)}
+.e-btn:hover{border-color:var(--am);color:var(--am);background:var(--am-lo);transform:translateY(-1px)}
+.e-btn.sel{background:var(--am-lo);border-color:var(--am);color:var(--am);box-shadow:0 2px 12px var(--am-lo)}
+
+/* Toggle */
+.toggle-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.toggle{position:relative;width:40px;height:22px;flex-shrink:0}
+.toggle input{opacity:0;width:0;height:0}
+.sl{position:absolute;inset:0;background:var(--bd);border-radius:99px;transition:.3s;cursor:pointer}
+.sl::before{content:'';position:absolute;width:16px;height:16px;border-radius:50%;background:#fff;
+  left:3px;top:3px;transition:.3s;box-shadow:0 1px 4px rgba(60,52,48,.2)}
+input:checked+.sl{background:var(--am)}
+input:checked+.sl::before{transform:translateX(18px)}
+
+/* Buttons — rounder, gentler */
+.btn{display:block;width:100%;padding:14px 20px;font-family:inherit;font-size:.9rem;
+  border-radius:12px;cursor:pointer;transition:all .3s cubic-bezier(.4,0,.2,1);border:none;font-weight:500}
+.btn+.btn{margin-top:9px}
+.btn-p{background:var(--am);color:#fff;box-shadow:0 4px 16px var(--am-lo)}
+.btn-p:hover{background:#c68868;transform:translateY(-2px);box-shadow:0 8px 24px rgba(184,124,94,.3)}
+.btn-p:active{transform:translateY(0)}
+.btn-s{background:var(--sf);border:1.5px solid var(--bd);color:var(--mu2);box-shadow:var(--shadow)}
+.btn-s:hover{border-color:var(--am);color:var(--am);background:var(--am-lo)}
+.btn-g{background:transparent;color:var(--mu);font-size:.8rem;padding:8px}
+.btn-g:hover{color:var(--am)}
+.btn-sm{padding:7px 14px;font-size:.8rem;width:auto;display:inline-block}
+.btn-ir{background:rgba(77,184,138,.1);border:1.5px solid rgba(77,184,138,.35);color:var(--ir);
+  font-size:.8rem;width:auto;display:inline-block;padding:6px 14px;border-radius:8px}
+.btn-ir.active{background:rgba(77,184,138,.2)}
+
+/* Loader dots — gentler bounce */
+.dots{display:inline-flex;gap:6px}
+.dots span{width:7px;height:7px;border-radius:50%;background:var(--am);animation:breathe 1.4s ease-in-out infinite}
+.dots span:nth-child(2){animation-delay:.28s}
+.dots span:nth-child(3){animation-delay:.56s}
+@keyframes breathe{0%,100%{transform:scale(.7);opacity:.3}50%{transform:scale(1);opacity:1}}
+
+/* Badge */
+.badge{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:99px;
+  font-size:.7rem;border:1px solid var(--bd);background:var(--sf)}
+.badge.loading{border-color:rgba(184,124,94,.35);color:var(--am);background:var(--am-lo)}
+.badge.done{border-color:rgba(122,158,135,.35);color:var(--ng);background:var(--ng-lo)}
+.badge.fallback{border-color:rgba(220,185,100,.35);color:#9a7f40;background:rgba(220,185,100,.08)}
+.badge.error{border-color:rgba(184,120,120,.35);color:var(--rd);background:var(--rd-lo)}
+.bdot{width:5px;height:5px;border-radius:50%;background:currentColor;flex-shrink:0}
+.bdot.p{animation:pulse 1.8s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+
+/* Camera panel */
+#camPanel{
+  position:relative;width:100%;border-radius:var(--r);overflow:hidden;
+  background:#1a1a1a;aspect-ratio:4/3;margin-bottom:12px;box-shadow:var(--shadow-md)
+}
+#camVideo{width:100%;height:100%;object-fit:cover;display:block;transform:scaleX(-1)}
+#camCanvas{position:absolute;inset:0;width:100%;height:100%;transform:scaleX(-1)}
+#irOverlay{position:absolute;inset:0;pointer-events:none;opacity:0;
+  background:linear-gradient(135deg,rgba(77,184,138,.07) 0%,rgba(60,160,110,.03) 100%);
+  mix-blend-mode:screen;transition:opacity .6s}
+#irOverlay.on{opacity:1}
+#camPanel::after{content:'';position:absolute;inset:0;pointer-events:none;z-index:5;
+  background:repeating-linear-gradient(0deg,transparent,transparent 3px,rgba(0,0,0,.04) 3px,rgba(0,0,0,.04) 6px)}
+.ir-mode #camVideo{filter:saturate(0) contrast(1.2) brightness(1.1) hue-rotate(120deg)}
+.ir-mode #camPanel{border-color:rgba(77,184,138,.35)!important;box-shadow:0 0 24px rgba(77,184,138,.1)}
+#gazeRing{position:absolute;width:56px;height:56px;border-radius:50%;
+  border:2px solid rgba(184,124,94,.7);pointer-events:none;z-index:8;
+  transform:translate(-50%,-50%);transition:left .12s,top .12s;
+  box-shadow:0 0 10px rgba(184,124,94,.3)}
+#gazeRing.away{border-color:rgba(184,120,120,.8);box-shadow:0 0 10px rgba(184,120,120,.3)}
+#gazeRing.ir{border-color:rgba(77,184,138,.8);box-shadow:0 0 12px rgba(77,184,138,.4)}
+#gazeRing::after{content:'';position:absolute;width:6px;height:6px;border-radius:50%;
+  background:var(--am);top:50%;left:50%;transform:translate(-50%,-50%)}
+#camStats{position:absolute;bottom:0;left:0;right:0;z-index:10;
+  background:linear-gradient(transparent,rgba(26,26,26,.88));padding:8px 12px 10px;
+  display:flex;gap:12px;align-items:center;font-family:monospace;font-size:.66rem}
+.cstat{display:flex;flex-direction:column;gap:1px}
+.cstat-v{color:#e8d8c8;font-size:.8rem}
+.cstat-l{color:rgba(200,185,170,.6);font-size:.58rem;letter-spacing:.06em}
+
+/* Attention meter */
+#attnMeter{position:relative;height:5px;background:var(--bd);border-radius:99px;overflow:hidden;margin:8px 0 4px}
+#attnFill{height:100%;border-radius:99px;transition:width .8s cubic-bezier(.4,0,.2,1),background .6s ease;background:var(--ng)}
+
+/* Behavior feed */
+#behaviorFeed{
+  max-height:160px;min-height:60px;overflow-y:auto;
+  display:flex;flex-direction:column;gap:4px;
+  scrollbar-width:thin;scrollbar-color:var(--bd) transparent
+}
+.bfeed-item{display:flex;align-items:flex-start;gap:7px;font-size:.76rem;color:var(--mu2);
+  padding:5px 0;border-top:1px solid var(--bd);animation:fadeIn .4s ease}
+.bfeed-item:first-child{border-top:none}
+@keyframes fadeIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}
+.bfeed-icon{flex-shrink:0;font-size:.85rem;margin-top:1px}
+.bfeed-time{color:var(--mu);font-size:.64rem;flex-shrink:0;margin-top:2px;font-variant-numeric:tabular-nums}
+
+/* Simulation canvas */
+#simCanvas{width:100%;border-radius:10px;background:var(--sf2);display:block}
+.tick-row{display:flex;justify-content:space-between;font-size:.64rem;color:var(--mu);margin-top:4px;padding:0 4px}
+
+/* Heatmap */
+#heatGrid{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;margin-top:8px}
+.hcell{height:12px;border-radius:4px;background:var(--bd);transition:background .5s ease}
+
+/* Focus layout */
+.focus-layout{display:grid;grid-template-columns:1fr 210px;gap:16px;align-items:start}
+.focus-side{display:flex;flex-direction:column;gap:10px}
+.side-card{background:var(--sf);border:1px solid var(--bd);border-radius:var(--r);padding:16px;
+  display:flex;flex-direction:column;box-shadow:var(--shadow)}
+
+/* Timer */
+#timerDisplay{font-family:'DM Serif Display',serif;font-size:clamp(3rem,12vw,5.5rem);
+  color:var(--am);letter-spacing:-.02em;line-height:1;text-align:center;padding:18px 0;transition:color .5s}
+#timerDisplay.paused{color:var(--mu)}
+
+/* Focus bar */
+.fbar{height:4px;border-radius:99px;background:var(--bd);overflow:hidden;margin:8px 0}
+.ffill{height:100%;background:var(--ng);border-radius:99px;transition:width .8s cubic-bezier(.4,0,.2,1)}
+
+/* Step text */
+.big-step{font-family:'DM Serif Display',serif;font-size:clamp(1.2rem,4vw,1.75rem);
+  line-height:1.45;color:var(--tx);margin:6px 0 18px;font-style:italic}
+
+/* Backup list */
+.blist{list-style:none}
+.blist li{padding:10px 14px;background:var(--sf2);border:1.5px solid var(--bd);border-radius:10px;
+  margin-bottom:7px;font-size:.86rem;cursor:pointer;
+  transition:all .25s cubic-bezier(.4,0,.2,1);color:var(--mu2);
+  display:flex;align-items:center;gap:9px;box-shadow:var(--shadow)}
+.blist li::before{content:'→';color:var(--am);flex-shrink:0}
+.blist li:hover{border-color:var(--am);color:var(--tx);transform:translateX(2px)}
+
+/* Stats row */
+.stats-row{display:flex;gap:10px}
+.stat{flex:1;background:var(--sf);border:1px solid var(--bd);border-radius:var(--r);
+  padding:14px;text-align:center;box-shadow:var(--shadow)}
+.stat-num{font-family:'DM Serif Display',serif;font-size:2rem;color:var(--am);line-height:1}
+.stat-lbl{font-size:.64rem;color:var(--mu);margin-top:3px;letter-spacing:.08em;text-transform:uppercase}
+
+/* Status row */
+.status-row{display:flex;align-items:center;gap:6px;font-size:.76rem;color:var(--mu2)}
+.sdot{width:6px;height:6px;border-radius:50%;flex-shrink:0}
+.s-on{background:var(--ng);animation:pulse 2.5s ease-in-out infinite}
+.s-off{background:var(--bd)}
+.s-ir{background:var(--ir);animation:pulse 1.5s ease-in-out infinite}
+.s-rd{background:var(--rd)}
+
+/* Opening line card */
+.opening-card{background:linear-gradient(135deg,var(--am-lo),rgba(122,158,135,.06));
+  border:1px solid rgba(184,124,94,.22);border-radius:var(--r);padding:26px;margin:18px 0;
+  font-family:'DM Serif Display',serif;font-size:clamp(1.1rem,3.5vw,1.4rem);
+  line-height:1.55;color:var(--tx);font-style:italic;box-shadow:var(--shadow)}
+
+/* Recovery card */
+.rec-card{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(110px);
+  width:calc(100% - 28px);max-width:500px;z-index:500;
+  background:var(--sf);border:1px solid var(--bd-hi);border-radius:20px;padding:24px;
+  transition:transform .5s cubic-bezier(.34,1.4,.64,1),opacity .35s ease;
+  opacity:0;pointer-events:none;box-shadow:var(--shadow-md)}
+.rec-card.show{transform:translateX(-50%) translateY(0);opacity:1;pointer-events:all}
+
+
+
+.ksv{padding:7px 12px;background:var(--am);color:#fff;border:none;border-radius:8px;
+  font-size:.78rem;cursor:pointer;font-family:inherit;transition:background .2s}
+.ksv:hover{background:#c68868}
+
+/* det-mode removed */
+
+/* Scrollbar — warm */
+::-webkit-scrollbar{width:4px}
+::-webkit-scrollbar-thumb{background:var(--bd);border-radius:99px}
+
+/* Divider */
+hr{border:none;border-top:1px solid var(--bd);margin:18px 0}
+
+/* Mobile */
+@media(max-width:600px){
+  .focus-layout{grid-template-columns:1fr;gap:12px}
+  .focus-side{flex-direction:column;gap:8px}
+  #detBadgeRow{width:100%}
+  .focus-side .side-card{width:100%}
+  .stats-row{flex-wrap:wrap}
+  .big-step{font-size:clamp(1.1rem,5vw,1.55rem)}
+  #timerDisplay{font-size:clamp(2.6rem,10vw,4rem);padding:12px 0}
+  .screen{padding-left:16px;padding-right:16px}
+  .inner{padding:0}
+  #s4 .inner{max-width:100%}
+}
+</style>
+</head>
+<body>
+<div class="ga"></div><div class="gb"></div><div class="gc" id="glowC"></div>
+
+
+
+<!-- ══════════════════ S1 START ══════════════════ -->
+<div class="screen active" id="s1">
+<div class="inner">
+  <div class="logo"><div class="logom">T</div><span class="logot">TimeLoop</span></div>
+  <h1 style="margin-bottom:7px">當你快要逃走時，<br><span class="am">幫你跨出第一步</span></h1>
+  <p style="margin-bottom:28px;font-size:.95rem;line-height:1.9">不是逼你更努力，<br>而是讓開始變容易。</p>
+
+  <!-- ── REQUIRED FIELDS ── -->
+  <div class="field">
+    <div class="label">你現在想完成什麼？</div>
+    <textarea id="fGoal" rows="3" placeholder="例：寫完報告緒論、完成簡報第三頁…"></textarea>
+  </div>
+
+  <div class="field">
+    <div class="label">你現在最卡在哪裡？</div>
+    <div class="pill-row" id="fricPills">
+      <button class="pill" onclick="selF(this,'不知道從哪開始')">不知道從哪開始</button>
+      <button class="pill" onclick="selF(this,'怕做不好')">怕做不好</button>
+      <button class="pill" onclick="selF(this,'任務太大')">任務太大</button>
+      <button class="pill" onclick="selF(this,'想先滑手機')">想先滑手機</button>
+      <button class="pill" onclick="selF(this,'太累了')">太累了</button>
+      <button class="pill" onclick="selF(this,'環境太吵')">環境太吵</button>
+      <button class="pill" onclick="selF(this,'覺得沒有意義')">覺得沒有意義</button>
+    </div>
+  </div>
+
+  <div class="field">
+    <div class="label">現在的能量狀態</div>
+    <div class="e-row" id="eRow">
+      <button class="e-btn" onclick="selE(this,1)">😴<br><span style="font-size:.66rem">極低</span></button>
+      <button class="e-btn" onclick="selE(this,2)">😑<br><span style="font-size:.66rem">偏低</span></button>
+      <button class="e-btn" onclick="selE(this,3)">🙂<br><span style="font-size:.66rem">普通</span></button>
+      <button class="e-btn" onclick="selE(this,4)">😤<br><span style="font-size:.66rem">不錯</span></button>
+      <button class="e-btn" onclick="selE(this,5)">🔥<br><span style="font-size:.66rem">超好</span></button>
+    </div>
+  </div>
+
+  <!-- ── OPTIONAL FIELDS (collapsed) ── -->
+  <button class="btn btn-g" onclick="toggleOptional()" id="optToggle" style="text-align:left;padding:8px 0;font-size:.78rem;color:var(--mu);display:flex;align-items:center;gap:5px">
+    <span style="color:var(--bd-hi)">+</span> 截止日、情緒、偵測模式（選填）
+  </button>
+  <div id="optFields" style="display:none;margin-top:4px">
+    <div class="row2" style="margin-top:8px">
+      <div class="field"><div class="label">預估需要多久</div><input type="text" id="fDur" placeholder="例：45 分鐘"></div>
+      <div class="field"><div class="label">截止時間</div><input type="date" id="fDdl"></div>
+    </div>
+    <div class="field">
+      <div class="label">此刻情緒</div>
+      <div class="pill-row" id="moodPills">
+        <button class="pill" onclick="selM(this,'焦慮')">😬 焦慮</button>
+        <button class="pill" onclick="selM(this,'煩躁')">😤 煩躁</button>
+        <button class="pill" onclick="selM(this,'平穩')">😌 平穩</button>
+        <button class="pill" onclick="selM(this,'疲憊')">😩 疲憊</button>
+        <button class="pill" onclick="selM(this,'排斥')">🙅 排斥</button>
+      </div>
+    </div>
+    <div class="field">
+      <div class="label">最容易逃去做什麼？</div>
+      <input type="text" id="fDist" placeholder="例：刷 Instagram、泡咖啡…">
+    </div>
+
+    <!-- Labs: advanced detection modes -->
+    <div class="card" style="margin-bottom:0;border-style:dashed">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+        <div class="label" style="margin-bottom:0">進階偵測</div>
+        <span style="font-size:.66rem;padding:2px 7px;border-radius:99px;background:var(--am-lo);border:1px solid var(--bd-hi);color:var(--am);letter-spacing:.06em">LABS</span>
+      </div>
+      <div id="detStrip" class="pill-row">
+        <button class="pill sel" id="modeTab" onclick="setDetMode('tab')">Tab 偵測（預設）</button>
+        <button class="pill" id="modeOptical" onclick="setDetMode('optical')">👁 光學眼動</button>
+        <button class="pill" id="modeIR" onclick="setDetMode('ir')">💡 IR 模式</button>
+      </div>
+      <div id="detDesc" style="font-size:.75rem;color:var(--mu);margin-top:7px;line-height:1.55">
+        Tab 偵測：不需要鏡頭，最穩定。
+      </div>
+    </div>
+  </div>
+
+  <button class="btn btn-p" onclick="startSession()" style="margin-top:20px">幫我開始第一步 &rarr;</button>
+  <div id="s1Err" style="color:var(--rd);font-size:.78rem;text-align:center;margin-top:8px;display:none">先告訴我你想完成什麼，我才能幫你。</div>
+</div>
+</div>
+
+<!-- ══════════════════ S2 DIAGNOSIS ══════════════════ -->
+<div class="screen" id="s2">
+<div class="inner">
+  <div class="logo" style="justify-content:center"><div class="logom">T</div><span class="logot">TimeLoop</span></div>
+
+  <!-- Loading state -->
+  <div id="s2load" style="text-align:center;padding:48px 0 40px">
+    <div id="b1" class="badge loading" style="margin:0 auto 22px"><div class="bdot p"></div><span id="bl1">正在理解你的狀態</span></div>
+    <div class="dots"><span></span><span></span><span></span></div>
+    <p style="margin-top:18px;font-size:.84rem;color:var(--mu)">正在找出你真正卡住的原因…</p>
+  </div>
+
+  <!-- Result state -->
+  <div id="s2body" style="display:none">
+    <!-- Opening line — the "被說中" moment -->
+    <div id="openLine" class="opening-card" style="margin-top:0;margin-bottom:20px"></div>
+
+    <!-- Diagnosis card — understated, no big header -->
+    <div style="padding:0 4px;margin-bottom:20px">
+      <div class="label" style="margin-bottom:6px">你卡住的原因</div>
+      <p id="diagTxt" style="color:var(--tx);font-size:.95rem;line-height:1.7;font-family:'DM Serif Display',serif;font-style:italic"></p>
+    </div>
+
+    <!-- Risk — only shows when relevant -->
+    <div id="riskBlk" class="card card-rd" style="display:none;margin-bottom:18px">
+      <div class="label" style="color:var(--rd);margin-bottom:3px">需要留意</div>
+      <p id="riskTxt" style="color:var(--tx);font-size:.86rem;line-height:1.6"></p>
+    </div>
+
+    <div id="b2" class="badge done" style="margin-bottom:18px"><div class="bdot"></div><span id="bl2">AI 已生成</span></div>
+
+    <button class="btn btn-p" onclick="goTo('s3')">給我第一步 &rarr;</button>
+    <button class="btn btn-g" onclick="goTo('s1')" style="margin-top:4px">← 重新設定</button>
+  </div>
+</div>
+</div>
+
+<!-- ══════════════════ S3 FIRST STEP ══════════════════ -->
+<div class="screen" id="s3">
+<div class="inner">
+  <div class="label am" style="margin-bottom:10px">現在只要做這一步</div>
+
+  <!-- The step — dominant, sole focus -->
+  <div id="s3Step" style="
+    font-family:'DM Serif Display',serif;
+    font-size:clamp(1.5rem,5vw,2.3rem);
+    line-height:1.4;color:var(--tx);
+    font-style:italic;margin-bottom:28px;
+    padding:28px 26px;
+    background:linear-gradient(135deg,var(--sf),var(--sf2));
+    border:1px solid rgba(184,124,94,.2);
+    border-radius:20px;
+    box-shadow:var(--shadow-md)"></div>
+
+  <div id="envBlk" class="card card-am" style="display:none;margin-bottom:14px">
+    <div class="label">環境建議</div>
+    <p id="envTxt" style="color:var(--tx);font-size:.88rem;margin-top:3px"></p>
+  </div>
+
+  <!-- Primary CTA -->
+  <button class="btn btn-p" onclick="beginFocus()" style="font-size:1rem;padding:16px">
+    開始這 10 分鐘 &rarr;
+  </button>
+
+  <!-- Collapsed backup steps -->
+  <button class="btn btn-g" onclick="toggleS3Bkp()" id="s3BkpToggle" style="margin-top:6px">
+    這步還是卡住？看備用選項
+  </button>
+  <div id="s3BkpWrap" style="display:none;margin-top:8px">
+    <ul class="blist" id="s3Bkp"></ul>
+  </div>
+
+  <button class="btn btn-g" onclick="goTo('s1')" style="margin-top:2px;font-size:.76rem;color:var(--mu)">← 重新設定目標</button>
+</div>
+</div>
+
+<!-- ══════════════════ S4 FOCUS SESSION ══════════════════ -->
+<div class="screen" id="s4">
+<div class="inner" style="max-width:820px">
+
+  <div class="focus-layout">
+    <!-- ── MAIN COLUMN ── -->
+    <div>
+      <!-- Current step — the primary focus -->
+      <div class="label am" style="margin-bottom:6px">現在只要做這一步</div>
+      <div class="big-step" id="s4Step"></div>
+
+      <!-- Timer — dominant -->
+      <div id="timerDisplay">00:00</div>
+      <div class="fbar"><div class="ffill" id="ffill"></div></div>
+
+      <!-- Distraction counter + status — minimal -->
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:.72rem;color:var(--mu);margin-bottom:20px">
+        <span id="focusLbl">專注中</span>
+        <span id="distCnt" style="color:var(--mu2)">分心 0 次</span>
+      </div>
+
+      <!-- Primary actions — step + timer only -->
+      <div style="display:flex;gap:7px;margin-bottom:8px">
+        <button class="btn btn-p" onclick="completeStep()" style="flex:1;font-size:.95rem">完成這一步 ✓</button>
+        <button class="btn btn-s" onclick="togglePause()" id="pauseBtn" style="flex:0 0 46px;padding:0;font-size:.95rem">❚❚</button>
+      </div>
+
+      <!-- Secondary actions — collapsed / ghost -->
+      <button class="btn btn-s" onclick="toggleNext()">看備用步驟</button>
+      <div id="nxtDrwr" class="card" style="display:none;margin-top:10px">
+        <div class="label">備用步驟</div><ul class="blist" id="s4Bkp"></ul>
+      </div>
+
+      <!-- Only one exit: end session -->
+      <button class="btn btn-g" onclick="endSession()" style="margin-top:6px;font-size:.76rem;color:var(--mu)">結束 Session</button>
+
+      <!-- Camera panel — Labs, hidden by default, toggle from side -->
+      <div id="camWrap" style="display:none;margin-top:14px">
+        <div id="camPanel" style="border:1px solid var(--bd);border-radius:var(--r);overflow:hidden;position:relative">
+          <video id="camVideo" playsinline muted></video>
+          <canvas id="camCanvas"></canvas>
+          <div id="irOverlay"></div>
+          <div id="gazeRing" style="left:50%;top:50%"></div>
+          <div id="camStats">
+            <div class="cstat"><div class="cstat-v mono" id="csAttn">—</div><div class="cstat-l">ATTN</div></div>
+            <div class="cstat"><div class="cstat-v mono" id="csGaze">CENTER</div><div class="cstat-l">GAZE</div></div>
+            <div class="cstat"><div class="cstat-v mono" id="csBlink">—</div><div class="cstat-l">BLINK/m</div></div>
+            <div class="cstat"><div class="cstat-v mono" id="csFace">—</div><div class="cstat-l">FACE</div></div>
+            <div class="cstat" id="irModeLabel" style="display:none"><div class="cstat-v mono" style="color:var(--ir)">IR</div><div class="cstat-l">MODE</div></div>
+          </div>
+        </div>
+        <div style="padding:4px 2px 0">
+          <div style="display:flex;justify-content:space-between;font-size:.68rem;color:var(--mu);margin-bottom:3px">
+            <span>注意力分數</span><span id="attnPct" class="mono">—</span>
+          </div>
+          <div id="attnMeter"><div id="attnFill" style="width:0%"></div></div>
+          <div id="heatGrid"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── SIDE COLUMN: behavior feed is the product ── -->
+    <div class="focus-side">
+
+      <!-- Single detection status line — one badge, one truth -->
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 2px" id="detBadgeRow">
+        <div id="detMainBadge" class="badge done" style="font-size:.68rem;gap:5px">
+          <div class="sdot s-on" id="camDot" style="flex-shrink:0"></div>
+          <span id="camStatus">目前偵測：Tab 切換</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:5px">
+          <button class="btn btn-ir btn-sm" id="irBtn" onclick="toggleIR()" style="display:none;padding:3px 9px;font-size:.66rem">💡 IR</button>
+          <div id="b3" class="badge done" style="font-size:.66rem"><div class="bdot"></div><span id="bl3">AI</span></div>
+        </div>
+      </div>
+
+      <!-- Behavior feed — SOLE main panel -->
+      <div class="side-card" style="flex:1;min-height:0">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+          <div class="label" style="margin-bottom:0">即時行為回饋</div>
+          <div style="display:flex;align-items:center;gap:6px">
+            <span style="font-size:.7rem;color:var(--mu)">回來</span>
+            <span id="coinDisplay" style="font-family:'DM Serif Display',serif;font-size:1.1rem;color:var(--am);line-height:1">0</span>
+          </div>
+        </div>
+        <div id="behaviorFeed"></div>
+      </div>
+
+      <!-- sLog: hidden, S.logs array used for analytics only -->
+      <div id="sLog" style="display:none"></div>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- ══════════════════ S5 FUTURE SIMULATION ══════════════════ -->
+<div class="screen" id="s5">
+<div class="inner">
+  <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px">
+    <button class="btn btn-g btn-sm" onclick="goTo('s4')" style="width:auto">← 返回</button>
+    <h2>&#x1F52E; 未來行為模擬</h2>
+  </div>
+  <p style="margin-bottom:20px">根據你現在的注意力曲線，預測接下來的專注軌跡與任務完成時間。</p>
+
+  <div class="card card-bl" style="margin-bottom:14px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <div class="label">注意力軌跡預測</div>
+      <div style="font-size:.72rem;color:var(--mu)">
+        <span style="color:var(--ng)">&#x2014;</span> 實際 &nbsp;
+        <span style="color:var(--am)">&#x2014;</span> 樂觀 &nbsp;
+        <span style="color:var(--mu2)">&#x2014; &#x2014;</span> 保守
+      </div>
+    </div>
+    <canvas id="simCanvas" height="160"></canvas>
+    <div class="tick-row" id="simTicks"></div>
+  </div>
+
+  <div class="stats-row" style="margin-bottom:14px">
+    <div class="stat">
+      <div class="stat-num am" id="simEta">—</div>
+      <div class="stat-lbl">預估完成時間</div>
+    </div>
+    <div class="stat">
+      <div class="stat-num ng" id="simProb">—%</div>
+      <div class="stat-lbl">完成機率</div>
+    </div>
+    <div class="stat">
+      <div class="stat-num bl" id="simFocusPct">—%</div>
+      <div class="stat-lbl">預測專注率</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:14px">
+    <div class="label" style="margin-bottom:8px">三種軌跡情境</div>
+    <div id="simScenarios"></div>
+  </div>
+
+  <div class="card card-am">
+    <div class="label">AI 行為建議</div>
+    <p id="simAdvice" style="color:var(--tx);font-size:.9rem;margin-top:5px;line-height:1.65"></p>
+  </div>
+
+  <button class="btn btn-p" onclick="goTo('s4')" style="margin-top:14px">回到專注 &rarr;</button>
+</div>
+</div>
+
+<!-- ══════════════════ S6 SUMMARY ══════════════════ -->
+<div class="screen" id="s6">
+<div class="inner">
+  <div class="logo"><div class="logom">T</div><span class="logot">TimeLoop</span></div>
+  <div class="label" style="margin-bottom:5px">你已經接上了下一步</div>
+  <h2 style="margin-bottom:4px">今天不是沒有分心，</h2>
+  <h2 class="am" style="margin-bottom:22px">而是你有一次次回來。</h2>
+  <div class="stats-row" style="margin-bottom:14px">
+    <div class="stat"><div class="stat-num" id="stTime">-</div><div class="stat-lbl">專注時間</div></div>
+    <div class="stat"><div class="stat-num" id="stDist">-</div><div class="stat-lbl">分心次數</div></div>
+    <div class="stat"><div class="stat-num ng" id="stBack">-</div><div class="stat-lbl">回來次數</div></div>
+  </div>
+  <!-- Next session entry — the "hook" -->
+  <div class="card card-am" style="margin-bottom:12px;cursor:pointer" onclick="quickRestart()">
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
+      <div>
+        <div class="label" style="margin-bottom:5px">下一步已備好</div>
+        <p id="smNextStep" style="color:var(--tx);font-size:.98rem;line-height:1.6;font-family:'DM Serif Display',serif;font-style:italic"></p>
+      </div>
+      <div style="font-size:1.2rem;flex-shrink:0;margin-top:2px;color:var(--am)">→</div>
+    </div>
+  </div>
+
+  <!-- Summary — warmer, shorter -->
+  <p id="smSummary" style="color:var(--mu2);font-size:.88rem;line-height:1.65;margin-bottom:16px;padding:0 2px"></p>
+
+  <!-- Mini attention chart — secondary, subtle -->
+  <div style="margin-bottom:18px">
+    <div class="label" style="margin-bottom:6px">注意力曲線</div>
+    <canvas id="finalChart" height="64" style="width:100%;border-radius:6px;background:var(--sf2)"></canvas>
+  </div>
+
+  <!-- Primary CTA: continue into next step -->
+  <button class="btn btn-p" onclick="quickRestart()" style="font-size:1rem;padding:16px">
+    繼續這個任務 &rarr;
+  </button>
+  <button class="btn btn-s" style="margin-top:8px" onclick="goTo('s1')">開始新的任務</button>
+  <button class="btn btn-g" onclick="openSim()" style="margin-top:6px;font-size:.78rem;color:var(--mu)">🔮 查看未來行為模擬</button>
+</div>
+</div>
+
+<!-- Recovery Card -->
+<div class="rec-card" id="recCard">
+  <div style="font-size:1.3rem;margin-bottom:9px">🌿</div>
+  <div style="font-family:'DM Serif Display',serif;font-size:1.05rem;line-height:1.45;margin-bottom:6px;color:var(--tx)" id="recMsg">你剛剛飄走了。先回到這一步就好。</div>
+  <p style="font-size:.86rem;line-height:1.75;margin-bottom:16px;color:var(--mu2)">不需要重新開始。<br>只是回來看一眼這一步就好。</p>
+  <div style="font-size:.78rem;color:var(--mu);margin-bottom:12px;padding:9px 11px;background:var(--sf2);border-radius:7px" id="recStep"></div>
+  <div style="display:flex;gap:7px">
+    <button class="btn btn-p btn-sm" onclick="returnFocus()" style="flex:1">我回來了 &rarr;</button>
+    <button class="btn btn-g btn-sm" onclick="endSession()">結束</button>
+  </div>
+</div>
+
+<script>
+// ── UI helpers for new collapsed sections ──
+
+function toggleOptional(){
+  var f=document.getElementById('optFields');
+  var t=document.getElementById('optToggle');
+  var show=f.style.display==='none';
+  f.style.display=show?'block':'none';
+  t.innerHTML=show?'<span style="color:var(--bd-hi)">-</span> 收起截止日、情緒、偵測模式':'<span style="color:var(--bd-hi)">+</span> 截止日、情緒、偵測模式（選填）';
+}
+// ── Detection badge state — single source of truth ──
+function setBadgeState(mode){
+  var badge=document.getElementById('detMainBadge');
+  var dot=document.getElementById('camDot');
+  var status=document.getElementById('camStatus');
+  var irBtn=document.getElementById('irBtn');
+  if(!badge) return;
+  var cfg={
+    'tab':       {dot:'s-on', cls:'badge done', txt:'目前偵測：Tab 切換'},
+    'optical':   {dot:'s-on', cls:'badge done', txt:'目前偵測：光學眼動'},
+    'ir':        {dot:'s-ir', cls:'badge done', txt:'目前偵測：IR 模式', ir:true},
+    'tab-fallback': {dot:'s-on', cls:'badge fallback', txt:'已切回 Tab 偵測'},
+    'cam-denied':   {dot:'s-rd', cls:'badge error',    txt:'鏡頭被拒，Tab 偵測中'},
+  }[mode]||{dot:'s-off',cls:'badge',txt:'偵測中'};
+  if(dot){ dot.className='sdot '+cfg.dot; }
+  badge.className=cfg.cls;
+  if(status) status.textContent=cfg.txt;
+  if(irBtn) irBtn.style.display=cfg.ir?'inline-block':'none';
+}
+
+function toggleS3Bkp(){
+  var w=document.getElementById('s3BkpWrap');
+  var t=document.getElementById('s3BkpToggle');
+  var show=w.style.display==='none';
+  w.style.display=show?'block':'none';
+  t.textContent=show?'收起備用選項':'這步還是卡住？看備用選項';
+}
+
+// ═══════════════════════════════════════════════════════════
+//  KEY MANAGEMENT — ASCII-only headers (ISO-8859-1 fix)
+// ═══════════════════════════════════════════════════════════
+
+
+// ═══════════════════════════════════════════════════════════
+//  STATE
+// ═══════════════════════════════════════════════════════════
+var S = {
+  goal:'',dur:'',ddl:'',fric:'',energy:0,mood:'',dist:'',
+  detMode:'tab', irOn:false, camActive:false,
+  ai:null, step:'', backup:[], recPrompt:'', nextStep:'', summary:'',
+  sec:0, iv:null, running:false, paused:false,
+  distCount:0, returnCount:0, coins:0, logs:[],
+  // gaze tracking
+  attnScore:100, attnHistory:[], blinkCount:0, blinkWindow:0,
+  gazeAway:0, facePresent:true, lastBlink:0,
+  // mediapipe
+  faceMesh:null,
+  // heat cells
+  heatData: new Array(12).fill(100)
+};
+
+// ═══════════════════════════════════════════════════════════
+//  NAVIGATION
+// ═══════════════════════════════════════════════════════════
+var curS='s1';
+function goTo(id){ var c=document.getElementById(curS); c.classList.remove('active'); c.classList.add('exit'); setTimeout(function(){ c.classList.remove('exit'); },420); var n=document.getElementById(id); n.classList.add('active'); n.scrollTop=0; curS=id; }
+
+// ═══════════════════════════════════════════════════════════
+//  FORM
+// ═══════════════════════════════════════════════════════════
+function selF(el,v){ qsa('#fricPills .pill',function(p){p.classList.remove('sel');}); el.classList.add('sel'); S.fric=v; }
+function selE(el,v){ qsa('#eRow .e-btn',function(b){b.classList.remove('sel');}); el.classList.add('sel'); S.energy=v; }
+function selM(el,v){ qsa('#moodPills .pill',function(p){p.classList.remove('sel');}); el.classList.add('sel'); S.mood=v; }
+function qsa(sel,fn){ document.querySelectorAll(sel).forEach(fn); }
+
+function setDetMode(m){
+  S.detMode=m;
+  // Use .sel (the CSS class that actually has hover/selected styles)
+  document.querySelectorAll('#detStrip .pill').forEach(function(p){ p.classList.remove('sel'); });
+  var modeMap={tab:'modeTab',optical:'modeOptical',ir:'modeIR'};
+  var target=document.getElementById(modeMap[m]);
+  if(target) target.classList.add('sel');
+  var descs={
+    optical:'光學眼動追蹤：使用 MediaPipe FaceMesh 偵測虹膜位置，判斷視線方向與注意力狀態。',
+    ir:'IR 熱感應模式：啟用紅外線濾鏡 + 強化低光偵測，適合光線不足環境。結合人臉存在偵測模擬 IR 感應器行為。',
+    tab:'Tab 切換偵測：不使用鏡頭，偵測使用者是否離開頁面。最省電的偵測方式。'
+  };
+  document.getElementById('detDesc').textContent=descs[m]||'';
+  // .sel is the sole selected style — no other class needed
+}
+
+// ═══════════════════════════════════════════════════════════
+//  BADGES
+// ═══════════════════════════════════════════════════════════
+function setBadge(cls,txt){
+  ['b1','b2','b3'].forEach(function(id,i){
+    var el=document.getElementById(id); if(!el) return;
+    el.className='badge '+cls;
+    var d=el.querySelector('.bdot');
+    if(d) d.className='bdot'+(cls==='loading'?' p':'');
+    var l=document.getElementById('bl'+(i+1));
+    if(l) l.textContent=txt;
+  });
+}
+
+// ═══════════════════════════════════════════════════════════
+//  SESSION START
+// ═══════════════════════════════════════════════════════════
+async function startSession(){
+  var goal=document.getElementById('fGoal').value.trim();
+  if(!goal){ document.getElementById('s1Err').style.display='block'; return; }
+  document.getElementById('s1Err').style.display='none';
+  // Defaults if skipped
+  if(!S.energy) S.energy=3;
+  if(!S.fric) S.fric='unknown';
+  S.goal=goal; S.dur=document.getElementById('fDur').value.trim();
+  S.ddl=document.getElementById('fDdl').value;
+  S.dist=document.getElementById('fDist').value.trim();
+  S.sec=0; S.distCount=0; S.returnCount=0; S.coins=0; S.logs=[];
+  S.attnHistory=[]; S.blinkCount=0; S.attnScore=100; S.gazeAway=0;
+  goTo('s2');
+  document.getElementById('s2load').style.display='block';
+  document.getElementById('s2body').style.display='none';
+  setBadge('loading','AI 分析中');
+  var r=await callClaude();
+  S.ai=r; S.step=r.current_first_step||'先把文件打開放在眼前。';
+  S.backup=r.backup_steps||[]; S.recPrompt=r.recovery_prompt||'先回到這一步就好。';
+  S.nextStep=r.next_first_step||S.backup[0]||S.step; S.summary=r.summary_line||'';
+  renderDiag(r);
+}
+
+// ═══════════════════════════════════════════════════════════
+//  CLAUDE API — headers are ASCII-only; Chinese text in body JSON
+// ═══════════════════════════════════════════════════════════
+async function callClaude(){
+  var sys=[
+    'You are TimeLoop, an AI behavioral co-pilot. Make starting feel easier.',
+    'Input JSON: goal, estimated_duration, deadline, friction_reason, energy_level (1-5),',
+    'emotional_state, likely_distraction, detection_mode.',
+    'All output in Traditional Chinese. Return ONLY valid JSON, no markdown:',
+    '{"diagnosis":"","session_opening_line":"","current_first_step":"","backup_steps":[],"environment_change":"","risk_alert":"","recovery_prompt":"","summary_line":"","next_first_step":"","behavior_advice":""}'
+  ].join('\n');
+
+  var inp={
+    goal:S.goal,
+    estimated_duration:S.dur||'unknown',
+    deadline:S.ddl||'none',
+    friction_reason:S.fric||'unknown',
+    energy_level:S.energy,
+    emotional_state:S.mood||'unknown',
+    likely_distraction:S.dist||'unknown',
+    detection_mode:S.detMode
+  };
+
+  try{
+    var res=await fetch('/api/claude',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({system:sys,input:inp})
+    });
+
+    if(!res.ok) throw new Error('HTTP '+res.status);
+
+    var data=await res.json();
+    setBadge('done','AI 已生成');
+    return data;
+  }catch(e){
+    console.error(e);
+    setBadge('error','預設備案');
+    return demoFallback();
+  }
+}
+
+function demoFallback(){
+  setBadge('fallback','預設備案');
+  return {
+    diagnosis:'你的任務感覺完整而沉重，腦袋同時在看太多需要做的事，所以找不到切入點。這是入口問題，不是能力問題。',
+    session_opening_line:'你不是做不到，只是現在需要一個小到幾乎不算開始的入口。',
+    current_first_step:'先把相關的文件或視窗打開，放在眼前。什麼都不用做，只是讓自己看到它。',
+    backup_steps:['在便條寫下「今天只需要完成一小段」','把手機翻面放遠，設定 15 分鐘計時器','找到上次停在哪裡，把那段讀一遍'],
+    environment_change:'把手機放到不在視線範圍的地方。',
+    risk_alert:'',
+    recovery_prompt:'你剛剛飄走了，不要重來全部，只回到剛才那個步驟就好。',
+    summary_line:'你今天有開始，這比完美更重要。',
+    next_first_step:'接著把上次完成的部分再讀一遍，然後繼續下一小段。',
+    behavior_advice:'你的能量偏低，建議先做最小的物理動作啟動，不要要求自己一次完成太多。'
+  };
+}
+
+function renderDiag(r){
+  document.getElementById('s2load').style.display='none';
+  document.getElementById('s2body').style.display='block';
+  document.getElementById('diagTxt').textContent=r.diagnosis||'';
+  document.getElementById('openLine').textContent='\u201C'+(r.session_opening_line||'')+'\u201D';
+  var rb=document.getElementById('riskBlk');
+  if(r.risk_alert){ document.getElementById('riskTxt').textContent=r.risk_alert; rb.style.display='block'; }
+  else rb.style.display='none';
+  document.getElementById('s3Step').textContent=r.current_first_step||'';
+  var eb=document.getElementById('envBlk');
+  if(r.environment_change){ document.getElementById('envTxt').textContent=r.environment_change; eb.style.display='block'; }
+  else eb.style.display='none';
+  fillBlist('s3Bkp',r.backup_steps||[],null);
+  document.getElementById('s4Step').textContent=r.current_first_step||'';
+  document.getElementById('recMsg').textContent=r.recovery_prompt||'先回到這一步就好。';
+  document.getElementById('recStep').textContent=r.current_first_step||'';
+  fillBlist('s4Bkp',r.backup_steps||[],switchStep);
+}
+function fillBlist(id,arr,fn){
+  var ul=document.getElementById(id); ul.innerHTML='';
+  arr.forEach(function(s){ var li=document.createElement('li'); li.textContent=s; if(fn) li.onclick=function(){fn(s);}; ul.appendChild(li); });
+}
+
+// ═══════════════════════════════════════════════════════════
+//  BEGIN FOCUS SESSION
+// ═══════════════════════════════════════════════════════════
+function beginFocus(){
+  goTo('s4');
+  // Init detection
+  if(S.detMode==='optical'||S.detMode==='ir'){
+    document.getElementById('camWrap').style.display='block';
+    // IR button only shown in ir mode
+    document.getElementById('irBtn').style.display=S.detMode==='ir'?'inline-block':'none';
+    initHeatGrid(); startCamera();
+    if(S.detMode==='ir'){ S.irOn=true; applyIRMode(); }
+  } else {
+    document.getElementById('camWrap').style.display='none';
+    setBadgeState('tab');
+  }
+  document.addEventListener('visibilitychange',onVis);
+  startTimer();
+  addLog('Session 開始');
+  feedMsg('🚀','Session 啟動','開始計時');
+}
+
+// ═══════════════════════════════════════════════════════════
+//  TIMER
+// ═══════════════════════════════════════════════════════════
+function startTimer(){
+  S.running=true; S.paused=false;
+  document.getElementById('pauseBtn').innerHTML='&#9646;&#9646;';
+  document.getElementById('timerDisplay').classList.remove('paused');
+  clearInterval(S.iv);
+  S.iv=setInterval(function(){ if(!S.paused){ S.sec++; tickTimer(); } },1000);
+}
+function tickTimer(){
+  var m=String(Math.floor(S.sec/60)).padStart(2,'0'), s=String(S.sec%60).padStart(2,'0');
+  document.getElementById('timerDisplay').textContent=m+':'+s;
+  document.getElementById('ffill').style.width=Math.min((S.sec/(25*60))*100,100)+'%';
+  // Record attention sample every 5s
+  if(S.sec%5===0){ S.attnHistory.push(Math.round(S.attnScore)); updateHeat(); }
+}
+function togglePause(){
+  S.paused=!S.paused;
+  document.getElementById('pauseBtn').textContent=S.paused?'▶':'❚❚';
+  document.getElementById('timerDisplay').classList.toggle('paused',S.paused);
+  document.getElementById('focusLbl').textContent=S.paused?'已暫停':'專注中';
+}
+function toggleNext(){ var d=document.getElementById('nxtDrwr'); d.style.display=d.style.display==='none'?'block':'none'; }
+function switchStep(s){ S.step=s; document.getElementById('s4Step').textContent=s; document.getElementById('recStep').textContent=s; document.getElementById('nxtDrwr').style.display='none'; addLog('切換步驟'); feedMsg('↪','切換步驟',s.substring(0,20)+'…'); }
+function addLog(t){ var n=new Date(); var ts=n.getHours()+':'+String(n.getMinutes()).padStart(2,'0'); S.logs.push(ts+' '+t); /* sLog hidden — no DOM write */ }
+function completeStep(){ finish(); }
+function endSession(){ finish(); }
+function finish(){
+  clearInterval(S.iv); S.running=false; hideRec();
+  document.removeEventListener('visibilitychange',onVis);
+  stopCamera();
+  goTo('s6'); renderSummary();
+}
+
+// ═══════════════════════════════════════════════════════════
+//  BEHAVIOR FEED
+// ═══════════════════════════════════════════════════════════
+function feedMsg(icon,type,msg){
+  var feed=document.getElementById('behaviorFeed');
+  var n=new Date(); var ts=n.getHours()+':'+String(n.getMinutes()).padStart(2,'0')+':'+String(n.getSeconds()).padStart(2,'0');
+  var div=document.createElement('div'); div.className='bfeed-item';
+  div.innerHTML='<span class="bfeed-icon">'+icon+'</span><div style="flex:1"><div style="font-size:.73rem;color:var(--tx)">'+type+'</div><div style="color:var(--mu)">'+msg+'</div></div><span class="bfeed-time">'+ts+'</span>';
+  feed.insertBefore(div,feed.firstChild);
+  while(feed.children.length>20) feed.removeChild(feed.lastChild);
+}
+
+// ═══════════════════════════════════════════════════════════
+//  TAB / VISIBILITY DISTRACTION
+// ═══════════════════════════════════════════════════════════
+function onVis(){
+  if(document.hidden&&S.running&&!S.paused){
+    S.distCount++;
+    document.getElementById('distCnt').textContent='分心 '+S.distCount+' 次';
+    addLog('離開頁面');
+    feedMsg('📱','Tab 切換','使用者離開頁面');
+    dropAttn(30);
+  } else if(!document.hidden&&S.running){ showRec(); }
+}
+function showRec(){ document.getElementById('recCard').classList.add('show'); }
+function hideRec(){ document.getElementById('recCard').classList.remove('show'); }
+function returnFocus(){
+  hideRec(); S.returnCount++; S.coins++;
+  document.getElementById('coinDisplay').textContent=S.coins;
+  addLog('回來了'); feedMsg('🌿','回來了','使用者返回專注');
+  boostAttn(15);
+}
+
+// ═══════════════════════════════════════════════════════════
+//  ATTENTION SCORE ENGINE
+// ═══════════════════════════════════════════════════════════
+function dropAttn(amt){
+  S.attnScore=Math.max(0,S.attnScore-amt);
+  updateAttnUI();
+}
+function boostAttn(amt){
+  S.attnScore=Math.min(100,S.attnScore+amt);
+  updateAttnUI();
+}
+function setAttn(val){
+  S.attnScore=Math.max(0,Math.min(100,val));
+  updateAttnUI();
+}
+function updateAttnUI(){
+  var v=Math.round(S.attnScore);
+  var fill=document.getElementById('attnFill');
+  var pct=document.getElementById('attnPct');
+  var meter=document.getElementById('csAttn');
+  if(fill){ fill.style.width=v+'%'; fill.style.background=v>70?'var(--ng)':v>40?'var(--am)':'var(--rd)'; }
+  if(pct) pct.textContent=v+'%';
+  if(meter) meter.textContent=v+'%';
+  document.getElementById('glowC').style.opacity=v>70?'1':'0';
+}
+
+// ═══════════════════════════════════════════════════════════
+//  HEATMAP
+// ═══════════════════════════════════════════════════════════
+function initHeatGrid(){
+  var g=document.getElementById('heatGrid'); g.innerHTML='';
+  for(var i=0;i<12;i++){
+    var c=document.createElement('div'); c.className='hcell'; c.id='hc'+i;
+    g.appendChild(c);
+  }
+}
+function updateHeat(){
+  // Shift heatmap left, add current score
+  S.heatData.shift(); S.heatData.push(Math.round(S.attnScore));
+  S.heatData.forEach(function(v,i){
+    var c=document.getElementById('hc'+i); if(!c) return;
+    var r=v>70?'var(--ng)':v>40?'var(--am)':'var(--rd)';
+    c.style.background='color-mix(in srgb,'+r+' '+v+'%,var(--bd))';
+  });
+}
+
+// ═══════════════════════════════════════════════════════════
+//  CAMERA + MEDIAPIPE FACE MESH
+// ═══════════════════════════════════════════════════════════
+// ── getUserMedia loop replaces Camera class entirely ──
+var mpLoopId=null, mpReady=false;
+
+function startCamera(){
+  var video=document.getElementById('camVideo');
+  var canvas=document.getElementById('camCanvas');
+
+  // Request camera stream first
+  navigator.mediaDevices.getUserMedia({video:{width:320,height:240,facingMode:'user'},audio:false})
+  .then(function(stream){
+    video.srcObject=stream;
+    video.onloadedmetadata=function(){ video.play(); };
+    video.onplaying=function(){
+      S.camActive=true;
+      document.getElementById('camDot').className='sdot s-on';
+      // Try to init FaceMesh if available
+      if(typeof FaceMesh!=='undefined'){
+        initFaceMesh(video,canvas);
+      } else {
+        setBadgeState('optical');
+        feedMsg('📷','鏡頭啟動','光學模式（基礎人臉偵測）');
+        startBasicDetect(video,canvas);
+      }
+    };
+  })
+  .catch(function(err){
+    console.warn('Camera denied:',err);
+    S.detMode='tab'; // sync internal state
+    setBadgeState('cam-denied');
+    document.getElementById('camWrap').style.display='none';
+    feedMsg('📱','已切回 Tab 偵測','你仍然可以繼續 session');
+  });
+}
+
+function initFaceMesh(video,canvas){
+  try{
+    S.faceMesh=new FaceMesh({locateFile:function(f){
+      return 'https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/'+f;
+    }});
+    S.faceMesh.setOptions({maxNumFaces:1,refineLandmarks:true,minDetectionConfidence:0.5,minTrackingConfidence:0.5});
+    S.faceMesh.onResults(onFaceResults);
+    mpReady=false;
+    // Initialize with a dummy send to trigger WASM load
+    S.faceMesh.initialize().then(function(){
+      mpReady=true;
+      setBadgeState('optical');
+      feedMsg('👁','FaceMesh 載入','MediaPipe 虹膜追蹤已就緒');
+      startMPLoop(video,canvas);
+    }).catch(function(e){
+      console.warn('FaceMesh init failed:',e);
+      setBadgeState('optical');
+      feedMsg('📷','FaceMesh 載入失敗','使用基礎偵測');
+      startBasicDetect(video,canvas);
+    });
+  }catch(e){
+    console.warn('FaceMesh error:',e);
+    setBadgeState('optical');
+    feedMsg('📷','FaceMesh 啟動失敗','改用基礎偵測');
+    startBasicDetect(video,canvas);
+  }
+}
+
+function startMPLoop(video,canvas){
+  // Use requestAnimationFrame instead of Camera class
+  var sending=false;
+  function loop(){
+    if(!S.camActive||!S.running) return;
+    mpLoopId=requestAnimationFrame(loop);
+    if(!sending&&mpReady&&video.readyState>=2){
+      sending=true;
+      S.faceMesh.send({image:video}).then(function(){ sending=false; }).catch(function(){ sending=false; });
+    }
+  }
+  loop();
+}
+
+// MediaPipe landmark-based gaze analysis
+var blinkTimer=0, gazeHistory=[], EAR_THRESH=0.22, EAR_CONSEC=2, earCount=0;
+function onFaceResults(r){
+  var canvas=document.getElementById('camCanvas');
+  var video=document.getElementById('camVideo');
+  canvas.width=video.videoWidth; canvas.height=video.videoHeight;
+  var ctx=canvas.getContext('2d');
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  if(!r.multiFaceLandmarks||r.multiFaceLandmarks.length===0){
+    // No face detected
+    if(S.facePresent){ S.facePresent=false; handleFaceAbsent(); }
+    document.getElementById('csFace').textContent='ABSENT';
+    document.getElementById('csFace').style.color='var(--rd)';
+    dropAttn(2);
+    return;
+  }
+  if(!S.facePresent){ S.facePresent=true; feedMsg('😊','偵測到人臉','使用者已回到螢幕前'); boostAttn(10); }
+  S.facePresent=true;
+  document.getElementById('csFace').textContent='PRESENT';
+  document.getElementById('csFace').style.color='var(--ng)';
+
+  var lm=r.multiFaceLandmarks[0];
+
+  // Draw face mesh (subtle)
+  drawFaceMesh(ctx,lm,canvas.width,canvas.height);
+
+  // ── Eye Aspect Ratio (blink detection) ──
+  var leftEAR=calcEAR(lm,[33,160,158,133,153,144],canvas.width,canvas.height);
+  var rightEAR=calcEAR(lm,[362,385,387,263,373,380],canvas.width,canvas.height);
+  var ear=(leftEAR+rightEAR)/2;
+
+  if(ear<EAR_THRESH){ earCount++; }
+  else {
+    if(earCount>=EAR_CONSEC){
+      S.blinkCount++;
+      var now=Date.now();
+      if(now-S.lastBlink<500){ /* rapid blink = drowsy */ dropAttn(3); feedMsg('😴','偵測到快速眨眼','可能疲勞'); }
+      S.lastBlink=now;
+    }
+    earCount=0;
+  }
+  // Blink rate per minute
+  var blinkPM=S.sec>0?Math.round(S.blinkCount/(S.sec/60)):0;
+  document.getElementById('csBlink').textContent=blinkPM;
+  // Normal blink rate 15-20/min; > 30 = tired
+  if(blinkPM>30&&S.sec>30){ dropAttn(0.5); }
+
+  // ── Iris / Gaze tracking (refined landmarks 468-477) ──
+  var gazeResult=calcGaze(lm,canvas.width,canvas.height);
+  var ring=document.getElementById('gazeRing');
+  ring.style.left=(gazeResult.screenX*100)+'%';
+  ring.style.top=(gazeResult.screenY*100)+'%';
+  ring.className='gazeRing'+(S.irOn?' ir':gazeResult.away?' away':'');
+
+  document.getElementById('csGaze').textContent=gazeResult.label;
+
+  if(gazeResult.away){
+    S.gazeAway++;
+    if(S.gazeAway>10){ dropAttn(1.5); }
+    if(S.gazeAway===15){ feedMsg('👁','視線偏移','使用者視線偏離螢幕'); showRec(); }
+  } else {
+    S.gazeAway=Math.max(0,S.gazeAway-1);
+    if(S.gazeAway===0) boostAttn(0.3);
+  }
+
+  gazeHistory.push(gazeResult.ratio);
+  if(gazeHistory.length>30) gazeHistory.shift();
+  var avgRatio=gazeHistory.reduce(function(a,b){return a+b;},0)/gazeHistory.length;
+  var focusPct=Math.round(Math.max(0,Math.min(100,(1-Math.abs(avgRatio-0.5)*2)*100)));
+
+  // IR mode: overlay thermal effect on canvas
+  if(S.irOn){ drawIREffect(ctx,lm,canvas.width,canvas.height); }
+
+  // Smooth attn toward focus
+  S.attnScore=S.attnScore*0.95+focusPct*0.05;
+  updateAttnUI();
+}
+
+function calcEAR(lm,idx,w,h){
+  function p(i){ return {x:lm[i].x*w, y:lm[i].y*h}; }
+  var A=dist(p(idx[1]),p(idx[5])), B=dist(p(idx[2]),p(idx[4])), C=dist(p(idx[0]),p(idx[3]));
+  return (A+B)/(2*C);
+}
+function dist(a,b){ return Math.sqrt((a.x-b.x)**2+(a.y-b.y)**2); }
+
+function calcGaze(lm,w,h){
+  // Iris landmarks: 468=left iris center, 473=right iris center
+  // Eye corners: left 33/133, right 362/263
+  var hasIris=lm.length>468;
+  if(!hasIris) return {ratio:0.5,away:false,label:'CENTER',screenX:0.5,screenY:0.5};
+
+  var li=lm[468], ri=lm[473];
+  var llc=lm[33], lrc=lm[133], rlc=lm[362], rrc=lm[263];
+
+  var lRatio=(li.x-llc.x)/(lrc.x-llc.x+0.001);
+  var rRatio=(ri.x-rlc.x)/(rrc.x-rlc.x+0.001);
+  var ratio=(lRatio+rRatio)/2;
+
+  // Vertical gaze
+  var lTop=lm[159], lBot=lm[145];
+  var liY=(li.y-lTop.y)/(lBot.y-lTop.y+0.001);
+
+  var away=ratio<0.25||ratio>0.75||liY<0.1||liY>0.9;
+  var label=ratio<0.3?'LEFT':ratio>0.7?'RIGHT':liY<0.2?'UP':liY>0.8?'DOWN':'CENTER';
+  return {ratio:ratio,away:away,label:label,screenX:li.x,screenY:li.y};
+}
+
+function drawFaceMesh(ctx,lm,w,h){
+  ctx.save();
+  // Draw iris outlines
+  var irisIdx=[[468,469,470,471,472],[473,474,475,476,477]];
+  irisIdx.forEach(function(grp){
+    ctx.beginPath();
+    grp.forEach(function(i,j){
+      var x=lm[i].x*w, y=lm[i].y*h;
+      if(j===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    });
+    ctx.closePath();
+    ctx.strokeStyle=S.irOn?'rgba(0,255,136,0.8)':'rgba(220,160,104,0.7)';
+    ctx.lineWidth=1.5; ctx.stroke();
+  });
+  // Eye outline dots
+  [[33,133,159,145,153,144],[362,263,386,374,373,380]].forEach(function(grp){
+    grp.forEach(function(i){
+      ctx.beginPath(); ctx.arc(lm[i].x*w,lm[i].y*h,2,0,Math.PI*2);
+      ctx.fillStyle=S.irOn?'rgba(0,255,136,0.5)':'rgba(220,160,104,0.5)'; ctx.fill();
+    });
+  });
+  ctx.restore();
+}
+
+function drawIREffect(ctx,lm,w,h){
+  // Thermal-style face halo
+  var nose=lm[1]; var nx=nose.x*w, ny=nose.y*h;
+  var grad=ctx.createRadialGradient(nx,ny,10,nx,ny,120);
+  grad.addColorStop(0,'rgba(255,80,0,0.15)');
+  grad.addColorStop(0.4,'rgba(255,180,0,0.08)');
+  grad.addColorStop(1,'rgba(0,255,0,0.0)');
+  ctx.save(); ctx.globalCompositeOperation='screen';
+  ctx.fillStyle=grad; ctx.fillRect(0,0,w,h); ctx.restore();
+}
+
+// Basic camera fallback (no MediaPipe)
+var basicCtx,basicAnalysis;
+function startBasicDetect(video,canvas){
+  canvas.width=160; canvas.height=120;
+  basicCtx=canvas.getContext('2d');
+  basicAnalysis=setInterval(function(){
+    if(!video.videoWidth) return;
+    basicCtx.drawImage(video,0,0,160,120);
+    var d=basicCtx.getImageData(60,30,40,60).data;
+    // Skin-tone pixel count as proxy for face presence
+    var skinCount=0;
+    for(var i=0;i<d.length;i+=4){
+      var r=d[i],g=d[i+1],b=d[i+2];
+      if(r>95&&g>40&&b>20&&r>g&&r>b&&Math.abs(r-g)>15) skinCount++;
+    }
+    S.facePresent=skinCount>50;
+    if(!S.facePresent){ dropAttn(2); document.getElementById('csFace').textContent='ABSENT'; }
+    else{ document.getElementById('csFace').textContent='PRESENT'; boostAttn(0.5); }
+    document.getElementById('csAttn').textContent=Math.round(S.attnScore)+'%';
+    updateAttnUI();
+  },1500);
+}
+
+function stopCamera(){
+  // Stop rAF loop
+  if(mpLoopId){ cancelAnimationFrame(mpLoopId); mpLoopId=null; }
+  // Close FaceMesh
+  if(S.faceMesh){ try{ S.faceMesh.close(); }catch(e){} S.faceMesh=null; }
+  S.faceMesh=null; mpReady=false;
+  // Stop basic detect
+  if(basicAnalysis){ clearInterval(basicAnalysis); basicAnalysis=null; }
+  // Stop video stream
+  var video=document.getElementById('camVideo');
+  if(video&&video.srcObject){ video.srcObject.getTracks().forEach(function(t){t.stop();}); video.srcObject=null; }
+  S.camActive=false;
+  // Reset IR state so it never bleeds into next session
+  S.irOn=false;
+  var panel=document.getElementById('camPanel');
+  if(panel) panel.classList.remove('ir-mode');
+  var overlay=document.getElementById('irOverlay');
+  if(overlay) overlay.classList.remove('on');
+  var ring=document.getElementById('gazeRing');
+  if(ring) ring.classList.remove('ir');
+  var btn=document.getElementById('irBtn');
+  if(btn){ btn.classList.remove('active'); btn.textContent='💡 IR 模式'; }
+}
+
+function handleFaceAbsent(){
+  feedMsg('⚠️','偵測不到人臉','使用者可能已離開');
+  showRec(); dropAttn(20);
+}
+
+// ── IR MODE TOGGLE ──
+function toggleIR(){
+  S.irOn=!S.irOn; applyIRMode();
+}
+function applyIRMode(){
+  var panel=document.getElementById('camPanel');
+  var overlay=document.getElementById('irOverlay');
+  var btn=document.getElementById('irBtn');
+  if(S.irOn){
+    panel.classList.add('ir-mode');
+    overlay.classList.add('on');
+    btn.classList.add('active');
+    btn.textContent='IR ON';
+    document.getElementById('gazeRing').classList.add('ir');
+    setBadgeState('ir'); feedMsg('💡','IR 模式啟動','低光強化 + 熱感應濾鏡');
+  } else {
+    panel.classList.remove('ir-mode');
+    overlay.classList.remove('on');
+    btn.classList.remove('active');
+    btn.textContent='💡 IR 模式';
+    document.getElementById('gazeRing').classList.remove('ir');
+    setBadgeState('optical'); feedMsg('👁','已切回光學模式','標準光學追蹤');
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  FUTURE SIMULATION SYSTEM
+// ═══════════════════════════════════════════════════════════
+function openSim(){
+  renderSimulation();
+  goTo('s5');
+}
+
+function renderSimulation(){
+  var canvas=document.getElementById('simCanvas');
+  var W=canvas.offsetWidth||580; canvas.width=W; canvas.height=160;
+  var ctx=canvas.getContext('2d');
+  var hist=S.attnHistory.slice(); // actual history
+  var totalSec=S.sec>0?S.sec:60;
+  var avg=hist.length>0?hist.reduce(function(a,b){return a+b;},0)/hist.length:S.energy*18;
+  var trend=hist.length>5?(hist[hist.length-1]-hist[0])/hist.length:0;
+
+  // Project 3 scenarios
+  var projLen=Math.max(12,hist.length);
+  function project(base,trendMult,noise){
+    var arr=[]; var v=avg;
+    for(var i=0;i<projLen;i++){
+      v+=trend*trendMult+(Math.random()-0.5)*noise;
+      v=Math.max(0,Math.min(100,v));
+      arr.push(v);
+    }
+    return arr;
+  }
+  var optim=project(avg,0.5,3);
+  var conserv=project(avg,-0.5,5);
+  var combined=hist.concat(project(avg,0.1,4));
+
+  var allPoints=combined.concat(optim,conserv,hist);
+  var maxV=Math.max.apply(null,allPoints)||100;
+  var minV=Math.min.apply(null,allPoints)||0;
+  var pad=16, H=canvas.height-pad*2;
+
+  function px(i,arr){ return pad+(i/(arr.length-1||1))*(W-pad*2); }
+  function py(v){ return pad+H-(((v-minV)/(maxV-minV||1))*H); }
+
+  ctx.clearRect(0,0,W,canvas.height);
+
+  // Grid lines
+  ctx.strokeStyle='rgba(255,255,255,0.05)'; ctx.lineWidth=1;
+  for(var g=0;g<5;g++){
+    var gy=pad+(g/4)*H;
+    ctx.beginPath(); ctx.moveTo(pad,gy); ctx.lineTo(W-pad,gy); ctx.stroke();
+  }
+
+  // Draw actual history
+  if(hist.length>1){
+    ctx.beginPath();
+    hist.forEach(function(v,i){ i===0?ctx.moveTo(px(i,hist),py(v)):ctx.lineTo(px(i,hist),py(v)); });
+    ctx.strokeStyle='#7a9e87'; ctx.lineWidth=2.5; ctx.stroke();
+    // Fill
+    ctx.lineTo(px(hist.length-1,hist),pad+H); ctx.lineTo(px(0,hist),pad+H); ctx.closePath();
+    ctx.fillStyle='rgba(91,196,153,0.08)'; ctx.fill();
+  }
+
+  // Draw optimistic projection
+  var startX=hist.length>0?px(hist.length-1,hist):pad;
+  var startY=hist.length>0?py(hist[hist.length-1]):py(avg);
+  ctx.beginPath(); ctx.moveTo(startX,startY);
+  optim.forEach(function(v,i){ ctx.lineTo(startX+(px(i+1,optim)-pad),py(v)); });
+  ctx.strokeStyle='rgba(220,160,104,0.7)'; ctx.lineWidth=2; ctx.setLineDash([]); ctx.stroke();
+
+  // Draw conservative projection
+  ctx.beginPath(); ctx.moveTo(startX,startY);
+  conserv.forEach(function(v,i){ ctx.lineTo(startX+(px(i+1,conserv)-pad),py(v)); });
+  ctx.strokeStyle='rgba(142,138,158,0.5)'; ctx.lineWidth=1.5; ctx.setLineDash([4,4]); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Current position marker
+  if(hist.length>0){
+    var cx=px(hist.length-1,hist), cy=py(hist[hist.length-1]);
+    ctx.beginPath(); ctx.arc(cx,cy,5,0,Math.PI*2);
+    ctx.fillStyle='#7a9e87'; ctx.fill();
+    ctx.strokeStyle='#faf8f4'; ctx.lineWidth=2; ctx.stroke();
+  }
+
+  // Tick labels
+  var ticks=document.getElementById('simTicks'); ticks.innerHTML='';
+  var totalPts=combined.length;
+  for(var t=0;t<=4;t++){
+    var si=Math.round((t/4)*Math.max(hist.length-1,1))*5;
+    var sp=document.createElement('span'); sp.textContent=formatTime(si); ticks.appendChild(sp);
+  }
+
+  // ETA & probability
+  var durMin=parseInt(S.dur)||25;
+  var remainSec=Math.max(0,durMin*60-S.sec);
+  var focusPct=Math.round(avg);
+  var completionProb=Math.min(95,Math.max(5,focusPct*0.8+(S.energy*4)));
+  var etaMin=Math.round(remainSec/60/(focusPct/100+0.01));
+  document.getElementById('simEta').textContent=etaMin>120?'>2h':etaMin+'m';
+  document.getElementById('simProb').textContent=Math.round(completionProb)+'%';
+  document.getElementById('simFocusPct').textContent=focusPct+'%';
+
+  // Scenarios text
+  var sc=document.getElementById('simScenarios');
+  sc.innerHTML=[
+    {icon:'🌟',title:'樂觀情境',desc:'如果保持當前狀態，預計 '+Math.round(etaMin*0.7)+'m 內完成任務。',color:'var(--am)'},
+    {icon:'🎯',title:'現實情境',desc:'依照目前注意力曲線，預計需要 '+etaMin+'m，中間可能分心 '+Math.round(S.distCount+2)+' 次。',color:'var(--ng)'},
+    {icon:'🌧️',title:'保守情境',desc:'若疲勞加劇，需要 '+Math.round(etaMin*1.5)+'m，建議每 15m 休息一次。',color:'var(--mu2)'}
+  ].map(function(s){
+    return '<div style="display:flex;gap:10px;align-items:flex-start;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--bd)">'+
+      '<span style="font-size:1.1rem">'+s.icon+'</span>'+
+      '<div><div style="font-size:.82rem;color:'+s.color+';margin-bottom:2px">'+s.title+'</div>'+
+      '<div style="font-size:.8rem;color:var(--mu2)">'+s.desc+'</div></div></div>';
+  }).join('');
+
+  // AI advice
+  var advice=S.ai&&S.ai.behavior_advice?S.ai.behavior_advice:'';
+  if(!advice){
+    if(focusPct>70) advice='你的注意力維持不錯。建議繼續保持當前節奏，每 25 分鐘後給自己一個小休息。';
+    else if(focusPct>40) advice='你目前在中等注意力狀態。試試把當前任務再拆小一步，可以有效提高專注率。';
+    else advice='注意力偏低。建議先做 2 分鐘的深呼吸，然後只做一個最小的物理動作啟動。';
+  }
+  document.getElementById('simAdvice').textContent=advice;
+}
+
+function formatTime(sec){ return Math.floor(sec/60)+'m'+String(sec%60).padStart(2,'0')+'s'; }
+
+// ═══════════════════════════════════════════════════════════
+//  SUMMARY
+// ═══════════════════════════════════════════════════════════
+function renderSummary(){
+  var m=Math.floor(S.sec/60), s=String(S.sec%60).padStart(2,'0');
+  document.getElementById('stTime').textContent=m+':'+s;
+  document.getElementById('stDist').textContent=S.distCount;
+  document.getElementById('stBack').textContent=S.returnCount;
+  document.getElementById('smNextStep').textContent=S.nextStep||S.step;
+  document.getElementById('smSummary').textContent=S.summary||'你今天有開始，這比完美更重要。';
+
+  // Final attention chart
+  var canvas=document.getElementById('finalChart');
+  var W=canvas.offsetWidth||580; canvas.width=W; canvas.height=80;
+  var ctx=canvas.getContext('2d');
+  var hist=S.attnHistory;
+  if(hist.length>1){
+    ctx.beginPath();
+    hist.forEach(function(v,i){
+      var x=(i/(hist.length-1))*(W-16)+8;
+      var y=(1-v/100)*64+8;
+      i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
+    });
+    var ngColor=getComputedStyle(document.documentElement).getPropertyValue('--ng').trim()||'#7a9e87'; ctx.strokeStyle=ngColor; ctx.lineWidth=2; ctx.stroke();
+    ctx.lineTo(W-8,72); ctx.lineTo(8,72); ctx.closePath();
+    ctx.fillStyle='rgba(122,158,135,0.08)'; ctx.fill();
+  }
+}
+
+function quickRestart(){
+  S.sec=0; S.distCount=0; S.returnCount=0; S.coins=0; S.logs=[]; S.paused=false;
+  S.attnHistory=[]; S.attnScore=100; S.gazeAway=0; S.blinkCount=0;
+  document.getElementById('timerDisplay').textContent='00:00';
+  document.getElementById('ffill').style.width='0';
+  document.getElementById('distCnt').textContent='分心 0 次';
+  document.getElementById('coinDisplay').textContent='0';
+  document.getElementById('behaviorFeed').innerHTML='';
+  if(S.nextStep) switchStep(S.nextStep); else if(S.step) switchStep(S.step);
+  beginFocus();
+}
+</script>
+</body>
+</html>
